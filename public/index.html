@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="tr">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WhatsApp Profesyonel Panel</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            background-color: #f3f4f6;
+            font-family: 'Inter', sans-serif;
+        }
+
+        .fade-in {
+            animation: fadeIn 0.4s ease-out;
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .fade-out {
+            animation: fadeOut 0.4s ease-out forwards;
+        }
+
+        @keyframes fadeOut {
+            to {
+                opacity: 0;
+                transform: scale(0.9);
+                height: 0;
+                margin: 0;
+                padding: 0;
+            }
+        }
+
+        .custom-checkbox {
+            width: 18px;
+            height: 18px;
+            cursor: pointer;
+            accent-color: #2563eb;
+        }
+
+        /* Kart içi scroll bar tasarımı */
+        .message-scroll::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .message-scroll::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 4px;
+        }
+
+        .message-scroll::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+
+        .message-scroll::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+
+        .message-content {
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            font-family: 'Segoe UI Emoji', 'Inter', sans-serif;
+        }
+    </style>
+</head>
+
+<body class="p-4 md:p-8">
+
+    <div class="max-w-[1600px] mx-auto">
+        <div
+            class="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-8 gap-4 sticky top-0 bg-[#f3f4f6] z-10 py-2">
+            <div>
+                <div class="flex items-center gap-3">
+                    <h1 class="text-2xl md:text-3xl font-bold text-gray-800">Müşteri Paneli</h1>
+                    <span id="connectionStatus"
+                        class="px-2 py-1 text-xs font-bold text-white bg-green-500 rounded-full animate-pulse">BAĞLI</span>
+                </div>
+                <p class="text-gray-500 text-sm mt-1">Kart Görünümü & Canlı Akış</p>
+            </div>
+
+            <div class="flex flex-wrap gap-2 w-full xl:w-auto items-center">
+                <div class="bg-white px-4 py-2 rounded shadow-sm border border-gray-200 flex items-center gap-2 cursor-pointer mr-2"
+                    onclick="document.getElementById('selectAll').click()">
+                    <input type="checkbox" id="selectAll" onclick="toggleSelectAll(event)" class="custom-checkbox">
+                    <span class="text-sm font-medium text-gray-600">Tümünü Seç</span>
+                </div>
+
+                <button id="bulkDeleteBtn" onclick="deleteSelectedMessages()"
+                    class="hidden bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded shadow-sm transition items-center gap-2 font-medium animate-bounce">
+                    🗑️ Sil (<span id="selectedCount">0</span>)
+                </button>
+
+                <button id="muteBtn" onclick="toggleMute()"
+                    class="bg-white border hover:bg-gray-50 text-gray-700 px-4 py-2 rounded shadow-sm transition">
+                    🔊 Ses
+                </button>
+
+                <button onclick="exportToCSV()"
+                    class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded shadow-sm transition">
+                    📥 Excel
+                </button>
+
+                <button onclick="deleteAllDatabase()"
+                    class="bg-gray-800 hover:bg-gray-900 text-white px-4 py-2 rounded shadow-sm transition">
+                    ⚠️ Temizle
+                </button>
+            </div>
+        </div>
+
+        <div class="bg-white p-3 md:p-4 rounded-xl shadow-sm border border-gray-200 mb-6">
+            <div class="relative w-full">
+                <input type="text" id="searchInput" onkeyup="filterCards()"
+                    placeholder="İsim, numara veya mesaj içinde ara..."
+                    class="w-full pl-10 pr-4 py-3 border rounded-lg text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                <div class="absolute left-3 top-3.5 text-gray-400">🔍</div>
+            </div>
+        </div>
+
+        <div id="messageGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        </div>
+
+        <div class="text-center mt-8 text-gray-400 text-xs pb-10">
+            Toplam <span id="rowCount" class="font-bold text-gray-600">0</span> mesaj listeleniyor.
+        </div>
+    </div>
+
+    <audio id="notifSound" src="https://www.soundjay.com/buttons/sounds/button-3.mp3"></audio>
+
+    <script>
+        const socket = io();
+        const gridContainer = document.getElementById('messageGrid');
+        const audio = document.getElementById('notifSound');
+        const statusBadge = document.getElementById('connectionStatus');
+        const bulkDeleteBtn = document.getElementById('bulkDeleteBtn');
+        const selectedCountSpan = document.getElementById('selectedCount');
+
+        let isMuted = false;
+        let selectedIds = new Set();
+
+        socket.on('connect', () => {
+            statusBadge.textContent = "BAĞLI";
+            statusBadge.className = "px-2 py-1 text-xs font-bold text-white bg-green-500 rounded-full animate-pulse";
+        });
+
+        socket.on('disconnect', () => {
+            statusBadge.textContent = "KOPUK";
+            statusBadge.className = "px-2 py-1 text-xs font-bold text-white bg-red-500 rounded-full";
+        });
+
+        socket.on('message_deleted', (idsArray) => {
+            if (!Array.isArray(idsArray)) idsArray = [idsArray];
+            idsArray.forEach(id => {
+                const card = document.getElementById(`card-${id}`);
+                if (card) {
+                    card.classList.add('fade-out');
+                    setTimeout(() => { card.remove(); updateRowCount(); }, 400);
+                }
+                selectedIds.delete(id.toString());
+            });
+            updateSelectionUI();
+        });
+
+        socket.on('all_messages_cleared', () => {
+            gridContainer.innerHTML = "";
+            selectedIds.clear();
+            updateSelectionUI();
+            updateRowCount();
+        });
+
+        socket.on('new_message', (data) => {
+            addCardToGrid(data, true);
+        });
+
+        window.onload = async function () {
+            try {
+                const response = await fetch('/api/messages');
+                const messages = await response.json();
+
+                messages.reverse().forEach(msg => {
+                    let timeString = msg.timestamp;
+                    if (!timeString.includes("UTC") && !timeString.includes("Z")) timeString += " UTC";
+                    const dateObj = new Date(timeString);
+
+                    // Tarih ve Saat Formatı (Örn: 30 Oca, 19:45)
+                    const dateStr = dateObj.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
+                    const timeStr = dateObj.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+
+                    const formatData = {
+                        id: msg.id,
+                        fullTime: `${dateStr}, ${timeStr}`,
+                        sender: msg.sender_name,
+                        number: msg.sender_number,
+                        message: msg.message_body,
+                        link: msg.sender_number.length > 13 ? "#" : `https://wa.me/${msg.sender_number}`
+                    };
+                    addCardToGrid(formatData, false);
+                });
+            } catch (err) { console.error(err); }
+        };
+
+        function addCardToGrid(data, playSound) {
+            if (playSound && !isMuted) audio.play().catch(e => { });
+
+            const card = document.createElement('div');
+            card.id = `card-${data.id}`;
+            card.className = "fade-in bg-white rounded-xl shadow-md border border-gray-100 p-5 relative hover:shadow-lg transition duration-200 flex flex-col h-[280px]";
+            // h-[280px] ile kart yüksekliğini sabitledik
+
+            const isNameAvailable = data.sender !== data.number;
+            const nameDisplay = isNameAvailable
+                ? `<h3 class="font-bold text-gray-800 text-lg truncate" title="${data.sender}">${data.sender}</h3>`
+                : `<h3 class="font-bold text-gray-400 text-lg italic">İsimsiz</h3>`;
+
+            // WhatsApp Kalın Yazı (*bold*) Formatlayıcı
+            // *kelime* -> <b>kelime</b>
+            let formattedMessage = data.message
+                .replace(/\*(.*?)\*/g, '<b>$1</b>')
+                .replace(/_(.*?)_/g, '<i>$1</i>')
+                .replace(/~(.*?)~/g, '<strike>$1</strike>');
+
+            const safeMessage = encodeURIComponent(data.message);
+
+            card.innerHTML = `
+                <div class="flex justify-between items-start mb-3 pb-3 border-b border-gray-100">
+                    <div class="flex items-start gap-3 w-full">
+                        <input type="checkbox" value="${data.id}" onclick="toggleCardSelection('${data.id}')" class="custom-checkbox mt-1 card-checkbox shrink-0">
+                        
+                        <div class="overflow-hidden">
+                            ${nameDisplay}
+                            
+                            <div class="flex items-center gap-1 cursor-pointer group/num hover:text-blue-600 transition" 
+                                 onclick="copyText(this, '${data.number}')" title="Numarayı Kopyala">
+                                <span class="text-sm text-gray-500 font-mono font-medium">${data.number}</span>
+                                <span class="opacity-0 group-hover/num:opacity-100 text-xs">📋</span>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <span class="text-xs font-bold text-gray-400 whitespace-nowrap bg-gray-50 px-2 py-1 rounded">
+                        ${data.fullTime}
+                    </span>
+                </div>
+
+                <div class="flex-1 overflow-y-auto message-scroll pr-2 mb-3 cursor-pointer group/msg relative"
+                     onclick="copyMessage(this, '${safeMessage}')" 
+                     title="Mesajı Kopyala">
+                     
+                    <div class="message-content text-gray-700 text-sm leading-relaxed">${formattedMessage}</div>
+                    
+                    <div class="absolute inset-0 bg-green-50/90 flex items-center justify-center opacity-0 transition-opacity rounded check-overlay pointer-events-none">
+                        <span class="font-bold text-green-600 text-lg">Kopyalandı! ✅</span>
+                    </div>
+                </div>
+
+                <div class="flex justify-between items-center pt-2 mt-auto">
+                    <button onclick="deleteSingleMessage(${data.id})" class="text-red-500 hover:text-red-700 text-sm font-medium hover:bg-red-50 px-3 py-1.5 rounded transition">
+                        🗑️ Sil
+                    </button>
+                    
+                    <a href="${data.link}" target="_blank" class="bg-green-500 hover:bg-green-600 text-white text-sm font-bold px-4 py-2 rounded-lg shadow-sm transition flex items-center gap-2">
+                        <span>💬</span> WhatsApp
+                    </a>
+                </div>
+            `;
+
+            // En başa ekle (Grid yapısında prepend)
+            gridContainer.prepend(card);
+            updateRowCount();
+        }
+
+        // --- SEÇİM & SİLME FONKSİYONLARI ---
+        function toggleCardSelection(id) {
+            if (selectedIds.has(id.toString())) selectedIds.delete(id.toString());
+            else selectedIds.add(id.toString());
+            updateSelectionUI();
+        }
+
+        function toggleSelectAll(event) {
+            // Checkbox'a tıklayınca üst div'in onclick'i tetiklenmesin
+            if (event) event.stopPropagation();
+
+            const checkboxes = document.querySelectorAll('.card-checkbox');
+            const mainCheckbox = document.getElementById('selectAll');
+            const isChecked = mainCheckbox.checked;
+
+            checkboxes.forEach(cb => {
+                // Sadece ekranda görünen (aranan) kartları seç
+                if (cb.closest('.fade-in').style.display !== 'none') {
+                    cb.checked = isChecked;
+                    if (isChecked) selectedIds.add(cb.value);
+                    else selectedIds.delete(cb.value);
+                }
+            });
+            updateSelectionUI();
+        }
+
+        function updateSelectionUI() {
+            const count = selectedIds.size;
+            selectedCountSpan.innerText = count;
+            if (count > 0) {
+                bulkDeleteBtn.classList.remove('hidden');
+                bulkDeleteBtn.classList.add('flex');
+            } else {
+                bulkDeleteBtn.classList.add('hidden');
+                bulkDeleteBtn.classList.remove('flex');
+                document.getElementById('selectAll').checked = false;
+            }
+        }
+
+        async function deleteSelectedMessages() {
+            if (selectedIds.size === 0) return;
+            if (!confirm(`${selectedIds.size} adet mesajı silmek istediğine emin misin?`)) return;
+            try {
+                const res = await fetch('/api/messages/bulk-delete', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ids: Array.from(selectedIds) })
+                });
+                if (res.ok) {
+                    selectedIds.clear();
+                    updateSelectionUI();
+                } else alert("Hata!");
+            } catch (e) { console.error(e); }
+        }
+
+        async function deleteAllDatabase() {
+            if (!confirm("⚠️ TÜM veri silinecek. Emin misin?")) return;
+            try { await fetch('/api/messages/all/clear', { method: 'DELETE' }); } catch (e) { alert("Hata"); }
+        }
+
+        async function deleteSingleMessage(id) {
+            if (!confirm("Silinsin mi?")) return;
+            await fetch(`/api/messages/${id}`, { method: 'DELETE' });
+        }
+
+        // --- ARAMA FİLTRESİ (KARTLAR İÇİN) ---
+        function filterCards() {
+            const filter = document.getElementById("searchInput").value.toUpperCase();
+            const cards = gridContainer.children;
+
+            for (let card of cards) {
+                // Kartın içindeki tüm metni alıp arama yapıyoruz
+                const text = card.innerText.toUpperCase();
+                card.style.display = text.includes(filter) ? "" : "none";
+            }
+            updateRowCount();
+        }
+
+        // --- KOPYALAMA ---
+        function copyText(el, text) {
+            if (window.event) window.event.stopPropagation();
+            navigator.clipboard.writeText(text);
+            const original = el.innerHTML;
+            el.innerHTML = `<span class="text-green-600 font-bold text-xs">Kopyalandı!</span>`;
+            setTimeout(() => { el.innerHTML = original; }, 1000);
+        }
+
+        function copyMessage(el, encodedText) {
+            if (window.event) window.event.stopPropagation();
+            const text = decodeURIComponent(encodedText);
+            navigator.clipboard.writeText(text);
+
+            const overlay = el.querySelector('.check-overlay');
+            if (overlay) {
+                overlay.classList.remove('opacity-0');
+                setTimeout(() => {
+                    overlay.classList.add('opacity-0');
+                }, 800);
+            }
+        }
+
+        function toggleMute() {
+            isMuted = !isMuted;
+            document.getElementById('muteBtn').innerHTML = isMuted ? '🔇 Sessiz' : '🔊 Ses';
+        }
+
+        function updateRowCount() {
+            // Sadece görünür kartları say
+            let count = 0;
+            const cards = gridContainer.children;
+            for (let card of cards) {
+                if (card.style.display !== 'none') count++;
+            }
+            document.getElementById('rowCount').innerText = count;
+        }
+
+        // CSV (Excel) dışa aktarma grid yapısına göre güncellendi
+        function exportToCSV() {
+            let csv = [];
+            const cards = gridContainer.children;
+
+            // Başlık
+            csv.push("Tarih;Gönderen;Numara;Mesaj");
+
+            for (let card of cards) {
+                if (card.style.display === 'none') continue;
+
+                // HTML'den verileri çekiyoruz
+                // Not: Bu yöntem biraz HTML'e bağımlıdır ama hızlı çözümdür.
+                // Daha sağlıklısı veriyi bir array'de tutmaktır ama bu yapı da çalışır.
+
+                let time = card.querySelector('.text-xs.font-bold').innerText;
+                let sender = card.querySelector('h3').innerText;
+                let number = card.querySelector('.font-mono').innerText;
+                let message = card.querySelector('.message-content').innerText;
+
+                // Temizlik
+                message = message.replace(/(\r\n|\n|\r)/gm, " ").replace(/"/g, '""');
+
+                csv.push(`"${time}";"${sender}";"${number}";"${message}"`);
+            }
+
+            const blob = new Blob(["\uFEFF" + csv.join("\n")], { type: "text/csv" });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `Mesajlar_${new Date().toLocaleDateString()}.csv`;
+            a.click();
+        }
+    </script>
+</body>
+
+</html>

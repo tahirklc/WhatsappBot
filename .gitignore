@@ -1,0 +1,16 @@
+# Node kütüphaneleri
+node_modules/
+
+# WhatsApp Oturum ve Güvenlik Verileri (Asla yüklenmemeli!)
+auth_info_baileys/
+session/
+auth/
+
+# Veritabanı Dosyaları (Kişisel mesajları içerebilir)
+database.sqlite
+database.sqlite-wal
+database.sqlite-shm
+
+# Ortam değişkenleri ve loglar
+.env
+npm-debug.log
